@@ -1,0 +1,22 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Run Sungrow POC read",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/src/sungrow_poc_read.py",
+            "args": ["${input:winetHost}"],
+            "console": "integratedTerminal",
+            "justMyCode": true
+        }
+    ],
+    "inputs": [
+        {
+            "id": "winetHost",
+            "type": "promptString",
+            "description": "WiNet-S2 IP address",
+            "default": "192.168.1.100"
+        }
+    ]
+}
