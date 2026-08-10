@@ -1,4 +1,4 @@
-# sungrow-poc
+# sungrow-sh5.0rs-modbus
 
 Modbus TCP tooling for Sungrow SH-RS / SH-RT hybrid inverters (built
 and tested against an **SH5.0RS with a WiNet-S2** module), covering
@@ -10,6 +10,21 @@ Register addresses and behaviour are taken from Sungrow's official
 document (supplied via Sungrow support). This isn't an official
 Sungrow project and isn't affiliated with or endorsed by Sungrow -
 see [Disclaimer](#disclaimer) below.
+
+## Tested configuration
+
+| | |
+|---|---|
+| Inverter model | SH5.0RS |
+| Comms module | WiNet-S2 |
+| Connection | Modbus TCP, port 502, via the WiNet-S2 (not the inverter's internal LAN port) |
+| Protocol doc version | V1.1.5 (dated 2024/9/24) |
+
+The register catalog (`src/registers.py`) also lists addresses for
+other SH-RS/RT/T models per the official doc's device type table, but
+those are **untested against real hardware** - see
+[Verification status](#verification-status) below. If you're on a
+different model, this is a good starting point, not a guarantee.
 
 ## Why this exists
 
@@ -31,10 +46,10 @@ setup) on top of it, rather than inheriting an aggressive default.
   handles the address offset, 32-bit word order, and pymodbus's
   shifting `unit=`/`slave=`/`device_id=` keyword argument across
   versions.
-- `src/sungrow_poc_read.py` - read-only CLI. Single connect -> read
+- `src/read_sh5_0rs.py` - read-only CLI. Single connect -> read
   -> disconnect, with `--category` filtering (production, battery,
   self_consumption, grid, backup, diagnostics, status, device_info).
-- `src/sungrow_control.py` - **write** CLI for EMS mode and battery
+- `src/control_sh5_0rs.py` - **write** CLI for EMS mode and battery
   charge/discharge control. Requires an explicit
   `--i-understand-the-risk` flag and an interactive confirmation
   before it writes anything - read the warnings in that file before
@@ -71,21 +86,21 @@ pip install -r requirements.txt
 
 ```bash
 # Read everything
-python3 src/sungrow_poc_read.py 192.168.x.x
+python3 src/read_sh5_0rs.py 192.168.x.x
 
 # Read just one category
-python3 src/sungrow_poc_read.py 192.168.x.x --category battery
+python3 src/read_sh5_0rs.py 192.168.x.x --category battery
 
 # Optional flags
-python3 src/sungrow_poc_read.py 192.168.x.x --port 502 --unit 1
+python3 src/read_sh5_0rs.py 192.168.x.x --port 502 --unit 1
 ```
 
 Control (writes - use deliberately, not experimentally):
 
 ```bash
-python3 src/sungrow_control.py 192.168.x.x self-consumption-mode --i-understand-the-risk
-python3 src/sungrow_control.py 192.168.x.x force-charge --power 2000 --i-understand-the-risk
-python3 src/sungrow_control.py 192.168.x.x stop-forced-charge-discharge --i-understand-the-risk
+python3 src/control_sh5_0rs.py 192.168.x.x self-consumption-mode --i-understand-the-risk
+python3 src/control_sh5_0rs.py 192.168.x.x force-charge --power 2000 --i-understand-the-risk
+python3 src/control_sh5_0rs.py 192.168.x.x stop-forced-charge-discharge --i-understand-the-risk
 ```
 
 ## VS Code
@@ -115,6 +130,18 @@ for the control script.
   milliseconds) and avoid multiple tools/connections hitting the
   WiNet-S2 at once.
 
+## Verification status
+
+Registers are transcribed correctly from the official doc, but
+"correctly transcribed" isn't the same as "confirmed against real
+hardware behaviour" - the WiNet-S2 gateway doesn't expose every
+documented register, and some values only populate under certain
+conditions (e.g. an attached meter). Each `Register` in
+`registers.py` carries a `verified` flag (default `False`); flip it
+to `True` in a PR once you've confirmed a register returns a sane,
+expected value on real hardware, ideally noting the model/gateway you
+tested it on in the `note` field.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) - corrections and additions
@@ -125,7 +152,7 @@ from owners of other SH-RS/RT/T models are especially welcome.
 This project is unofficial, not affiliated with or endorsed by
 Sungrow, and provided as-is with no warranty (see [LICENSE](LICENSE)).
 Writing to holding registers changes real inverter/battery behaviour;
-you use `sungrow_control.py` at your own risk. Register behaviour may
+you use `control_sh5_0rs.py` at your own risk. Register behaviour may
 vary by firmware version and model even within the SH-RS/RT family.
 
 ## License

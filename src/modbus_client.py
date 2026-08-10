@@ -24,7 +24,16 @@ except ImportError:
     print("Missing dependency. Install with: pip install pymodbus", file=sys.stderr)
     sys.exit(1)
 
+import registers as reg_catalog
+
 ADDRESS_OFFSET = -1  # per Sungrow doc: communication address = protocol address - 1
+
+# Some registers return a max-value sentinel instead of a real reading when
+# the underlying data isn't available (e.g. Export power reads 2147483647 -
+# 0x7FFFFFFF - when the inverter has no meter attached, rather than 0 or an
+# error). Detected on the *raw* combined register value, before sign
+# extension or scaling.
+SENTINEL_UNSIGNED_VALUES = {0xFFFF, 0x7FFF, 0xFFFFFFFF, 0x7FFFFFFF}
 
 
 class SungrowModbusClient:
@@ -83,6 +92,13 @@ class SungrowModbusClient:
         raise RuntimeError(f"No compatible write_register() signature found: {last_exc}")
 
     @staticmethod
+    def _raw_unsigned(registers):
+        """Combine 1 or 2 16-bit registers into an unsigned int, low word first."""
+        if len(registers) == 1:
+            return registers[0]
+        return (registers[1] << 16) + registers[0]
+
+    @staticmethod
     def _decode(registers, signed):
         """Combine 1 or 2 16-bit registers. Low word first, per Sungrow doc."""
         if len(registers) == 1:
@@ -100,12 +116,21 @@ class SungrowModbusClient:
         Read one Register (see registers.py) and return its scaled value.
         Raises RuntimeError on a Modbus-level error (e.g. illegal address -
         some registers aren't exposed over the WiNet-S2's Modbus gateway
-        even though they exist in the protocol doc).
+        even though they exist in the protocol doc), or if the register
+        returns a known "no data available" sentinel value (see
+        SENTINEL_UNSIGNED_VALUES above) rather than a real reading.
         """
         addr = register.address + ADDRESS_OFFSET
         result = self._call_read(addr, register.count)
         if result.isError():
             raise RuntimeError(f"Modbus error reading '{register.name}' (address {addr}): {result}")
+        raw_unsigned = self._raw_unsigned(result.registers)
+        if raw_unsigned in SENTINEL_UNSIGNED_VALUES:
+            raise RuntimeError(
+                f"No data available for '{register.name}' (sentinel value "
+                f"0x{raw_unsigned:X} - register exists but has nothing to report, "
+                f"e.g. no meter or battery attached)"
+            )
         raw = self._decode(result.registers, register.signed)
         return raw * register.scale
 
@@ -128,7 +153,7 @@ class SungrowModbusClient:
         Write a raw integer value to a holding register. No scaling is
         applied here - pass the raw register value (e.g. 0xAA, not a
         percentage). Callers are responsible for using this deliberately;
-        see sungrow_control.py for the guarded CLI entry point.
+        see control_sh5_0rs.py for the guarded CLI entry point.
         """
         addr = register.address + ADDRESS_OFFSET
         result = self._call_write(addr, raw_value)

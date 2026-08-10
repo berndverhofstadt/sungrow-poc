@@ -17,11 +17,21 @@ Modbus function codes:
 
 Holding registers are WRITABLE and can change inverter behaviour
 (operating mode, forced charge/discharge, SOC limits, export limits).
-Treat writes with care - see sungrow_control.py and its warnings.
+Treat writes with care - see control_sh5_0rs.py and its warnings.
 """
 
 from dataclasses import dataclass, field
 from typing import Optional
+
+# The register addresses, scaling, and behaviour below are transcribed
+# from this exact document version and have been field-validated only
+# against the model listed here. Other SH-RS/RT/T models are included
+# in the catalog per the official doc (see DEVICE_TYPE_CODES), but
+# haven't been confirmed against real hardware - see CONTRIBUTING.md
+# if you can verify one.
+PROTOCOL_DOC_VERSION = "V1.1.5"
+VALIDATED_MODEL = "SH5.0RS"
+VALIDATED_GATEWAY = "WiNet-S2"
 
 
 @dataclass
@@ -35,6 +45,7 @@ class Register:
     category: str
     note: str = ""
     models: Optional[list] = field(default=None)  # None = all known SH-RS/RT models
+    verified: bool = False  # confirmed against real hardware, not just transcribed from the doc
 
 
 # ---------------------------------------------------------------------------
@@ -44,111 +55,135 @@ class Register:
 READ_REGISTERS = [
     # --- device info ---
     Register("Device type code", 5000, 1, False, 1, "", "device_info",
-             note="Look up in DEVICE_TYPE_CODES below"),
-    Register("Nominal output power", 5001, 1, False, 0.1, "kW", "device_info"),
+             note="Look up in DEVICE_TYPE_CODES below", verified=True),
+    Register("Nominal output power", 5001, 1, False, 0.1, "kW", "device_info", verified=True),
     Register("Output type", 5002, 1, False, 1, "", "device_info",
-             note="0=Single phase, 1=3P4L, 2=3P3L"),
+             note="0=Single phase, 1=3P4L, 2=3P3L", verified=True),
 
     # --- PV production ---
-    Register("Inside temperature", 5008, 1, True, 0.1, "degC", "diagnostics"),
-    Register("MPPT1 voltage", 5011, 1, False, 0.1, "V", "production"),
-    Register("MPPT1 current", 5012, 1, False, 0.1, "A", "production"),
-    Register("MPPT2 voltage", 5013, 1, False, 0.1, "V", "production"),
-    Register("MPPT2 current", 5014, 1, False, 0.1, "A", "production"),
-    Register("MPPT3 voltage", 5015, 1, False, 0.1, "V", "production"),
-    Register("MPPT3 current", 5016, 1, False, 0.1, "A", "production"),
-    Register("Total DC power (PV production)", 5017, 2, False, 1, "W", "production"),
+    Register("Inside temperature", 5008, 1, True, 0.1, "degC", "diagnostics", verified=True),
+    Register("MPPT1 voltage", 5011, 1, False, 0.1, "V", "production", verified=True),
+    Register("MPPT1 current", 5012, 1, False, 0.1, "A", "production", verified=True),
+    Register("MPPT2 voltage", 5013, 1, False, 0.1, "V", "production", verified=True),
+    Register("MPPT2 current", 5014, 1, False, 0.1, "A", "production", verified=True),
+    Register("MPPT3 voltage", 5015, 1, False, 0.1, "V", "production",
+             note="Illegal Data Address via WiNet-S2 on SH5.0RS - this model likely only "
+                  "has 2 physical MPPT trackers despite the doc not restricting this register by model"),
+    Register("MPPT3 current", 5016, 1, False, 0.1, "A", "production",
+             note="Illegal Data Address via WiNet-S2 on SH5.0RS - see MPPT3 voltage note"),
+    Register("Total DC power (PV production)", 5017, 2, False, 1, "W", "production", verified=True),
     Register("MPPT4 voltage", 5115, 1, False, 0.1, "V", "production",
-             models=["SH8.0RS", "SH10RS"]),
+             models=["SH8.0RS", "SH10RS"],
+             note="Illegal Data Address on SH5.0RS as expected (not listed for this model)"),
     Register("MPPT4 current", 5116, 1, False, 0.1, "A", "production",
-             models=["SH8.0RS", "SH10RS"]),
+             models=["SH8.0RS", "SH10RS"],
+             note="Illegal Data Address on SH5.0RS as expected (not listed for this model)"),
 
     # --- grid / AC side ---
-    Register("Reactive power", 5033, 2, True, 1, "var", "grid"),
-    Register("Power factor", 5035, 1, True, 0.001, "", "grid"),
-    Register("Grid frequency", 5036, 1, False, 0.1, "Hz", "grid"),
-    Register("Grid frequency (high precision)", 5242, 1, False, 0.01, "Hz", "grid"),
+    Register("Reactive power", 5033, 2, True, 1, "var", "grid", verified=True),
+    Register("Power factor", 5035, 1, True, 0.001, "", "grid", verified=True),
+    Register("Grid frequency", 5036, 1, False, 0.01, "Hz", "grid",
+             note="Doc lists this as 0.1Hz scale, but that produces implausible ~500Hz "
+                  "readings on real hardware. Cross-checked against Backup frequency "
+                  "(5734, correctly 0.01Hz scale) on the same unit at the same moment - "
+                  "0.01Hz is very likely the correct scale despite what the doc says."),
+    Register("Grid frequency (high precision)", 5242, 1, False, 0.01, "Hz", "grid",
+             note="Illegal Data Address via WiNet-S2 on SH5.0RS - added in protocol v1.1.0, "
+                  "may not be exposed on this gateway/firmware"),
     Register("Meter Phase A active power", 5603, 2, True, 1, "W", "grid",
-             note="Only populated if inverter has its own meter"),
+             note="Only populated if inverter has its own meter", verified=True),
     Register("Meter Phase B active power", 5605, 2, True, 1, "W", "grid",
-             note="Only populated if inverter has its own meter"),
+             note="Only populated if inverter has its own meter", verified=True),
     Register("Meter Phase C active power", 5607, 2, True, 1, "W", "grid",
-             note="Only populated if inverter has its own meter"),
+             note="Only populated if inverter has its own meter", verified=True),
 
     # --- battery (populate 0/absent until a battery is fitted) ---
-    Register("Battery power - wide range", 5214, 2, True, 1, "W", "battery"),
-    Register("BDC rated power", 5628, 1, False, 100, "W", "battery"),
-    Register("Battery current (wide range)", 5631, 1, True, 0.1, "A", "battery"),
-    Register("Max. charging current (BMS)", 5635, 1, False, 1, "A", "battery"),
-    Register("Max. discharging current (BMS)", 5636, 1, False, 1, "A", "battery"),
-    Register("Battery capacity (high precision)", 5639, 1, False, 0.01, "kWh", "battery"),
+    Register("Battery power - wide range", 5214, 2, True, 1, "W", "battery",
+             note="Illegal Data Address via WiNet-S2 on SH5.0RS with no battery fitted - "
+                  "may require a physical BDC/battery to be present to be addressable"),
+    Register("BDC rated power", 5628, 1, False, 100, "W", "battery", verified=True),
+    Register("Battery current (wide range)", 5631, 1, True, 0.1, "A", "battery",
+             note="Illegal Data Address via WiNet-S2 on SH5.0RS with no battery fitted - see Battery power - wide range note"),
+    Register("Max. charging current (BMS)", 5635, 1, False, 1, "A", "battery", verified=True),
+    Register("Max. discharging current (BMS)", 5636, 1, False, 1, "A", "battery", verified=True),
+    Register("Battery capacity (high precision)", 5639, 1, False, 0.01, "kWh", "battery",
+             note="Illegal Data Address via WiNet-S2 on SH5.0RS with no battery fitted - see Battery power - wide range note"),
 
     # --- backup / off-grid ---
-    Register("Phase A backup power", 5723, 1, True, 1, "W", "backup"),
-    Register("Phase B backup power", 5724, 1, True, 1, "W", "backup"),
-    Register("Phase C backup power", 5725, 1, True, 1, "W", "backup"),
-    Register("Total backup power", 5726, 2, True, 1, "W", "backup"),
-    Register("Backup frequency", 5734, 1, False, 0.01, "Hz", "backup"),
+    Register("Phase A backup power", 5723, 1, True, 1, "W", "backup", verified=True),
+    Register("Phase B backup power", 5724, 1, True, 1, "W", "backup", verified=True),
+    Register("Phase C backup power", 5725, 1, True, 1, "W", "backup", verified=True),
+    Register("Total backup power", 5726, 2, True, 1, "W", "backup", verified=True),
+    Register("Backup frequency", 5734, 1, False, 0.01, "Hz", "backup", verified=True),
 
     # --- daily / lifetime PV energy ---
     Register("Daily PV Generation", 13002, 1, False, 0.1, "kWh", "production",
-             note="Pure PV yield today - matches the app's daily figure"),
-    Register("Total PV Generation (lifetime)", 13003, 2, False, 0.1, "kWh", "production"),
+             note="Pure PV yield today - matches the app's daily figure", verified=True),
+    Register("Total PV Generation (lifetime)", 13003, 2, False, 0.1, "kWh", "production", verified=True),
 
     # --- load / export (only valid if the inverter has its own meter) ---
     Register("Daily export power from PV", 13005, 1, False, 0.1, "kWh", "self_consumption",
-             note="Requires inverter's own meter"),
+             note="Requires inverter's own meter", verified=True),
     Register("Total export energy from PV (lifetime)", 13006, 2, False, 0.1, "kWh", "self_consumption",
-             note="Requires inverter's own meter"),
+             note="Requires inverter's own meter", verified=True),
     Register("Load power", 13008, 2, True, 1, "W", "self_consumption",
-             note="Requires inverter's own meter"),
+             note="Requires inverter's own meter - reads 0 without one rather than erroring, "
+                  "so don't mistake a clean-looking 0 for a real zero-load reading"),
     Register("Export power", 13010, 2, True, 1, "W", "self_consumption",
-             note="Requires inverter's own meter"),
+             note="Requires inverter's own meter - without one this returns the sentinel "
+                  "2147483647 (0x7FFFFFFF, 'no data'), not a real wattage. "
+                  "modbus_client.read() now detects and rejects this sentinel automatically."),
     Register("Daily direct energy consumption", 13017, 1, False, 0.1, "kWh", "self_consumption",
-             note="Electricity used directly from PV, today. Requires inverter's own meter"),
+             note="Electricity used directly from PV, today. Requires inverter's own meter - "
+                  "confirmed on real hardware it silently mirrors Daily PV Generation exactly "
+                  "when no meter is attached (i.e. it isn't measuring anything, just assuming "
+                  "100% self-consumption by default)"),
     Register("Total direct energy consumption (lifetime)", 13018, 2, False, 0.1, "kWh", "self_consumption",
-             note="Requires inverter's own meter"),
+             note="Requires inverter's own meter - see Daily direct energy consumption note"),
 
     # --- battery telemetry ---
-    Register("Battery voltage", 13020, 1, False, 0.1, "V", "battery"),
-    Register("Battery current", 13021, 1, False, 0.1, "A", "battery"),
-    Register("Battery power", 13022, 1, False, 1, "W", "battery"),
-    Register("Battery level (SOC)", 13023, 1, False, 0.1, "%", "battery"),
-    Register("Battery state of health", 13024, 1, False, 0.1, "%", "battery"),
-    Register("Battery temperature", 13025, 1, True, 0.1, "degC", "battery"),
-    Register("Daily battery discharge energy", 13026, 1, False, 0.1, "kWh", "battery"),
-    Register("Total battery discharge energy (lifetime)", 13027, 2, False, 0.1, "kWh", "battery"),
+    Register("Battery voltage", 13020, 1, False, 0.1, "V", "battery", verified=True),
+    Register("Battery current", 13021, 1, False, 0.1, "A", "battery", verified=True),
+    Register("Battery power", 13022, 1, False, 1, "W", "battery", verified=True),
+    Register("Battery level (SOC)", 13023, 1, False, 0.1, "%", "battery", verified=True),
+    Register("Battery state of health", 13024, 1, False, 0.1, "%", "battery", verified=True),
+    Register("Battery temperature", 13025, 1, True, 0.1, "degC", "battery", verified=True),
+    Register("Daily battery discharge energy", 13026, 1, False, 0.1, "kWh", "battery", verified=True),
+    Register("Total battery discharge energy (lifetime)", 13027, 2, False, 0.1, "kWh", "battery", verified=True),
     Register("Battery capacity", 13039, 1, False, 0.1, "kWh", "battery",
              note="0.1kWh for Li-ion, 1Ah for lead-acid. SH5.0-10.0RT / SH8.0-10RS only",
              models=["SH5.0RT", "SH6.0RT", "SH8.0RT", "SH10RT", "SH8.0RS", "SH10RS"]),
-    Register("Daily charge energy", 13040, 1, False, 0.1, "kWh", "battery"),
-    Register("Total charge energy (lifetime)", 13041, 2, False, 0.1, "kWh", "battery"),
+    Register("Daily charge energy", 13040, 1, False, 0.1, "kWh", "battery", verified=True),
+    Register("Total charge energy (lifetime)", 13041, 2, False, 0.1, "kWh", "battery", verified=True),
 
     # --- self-consumption summary ---
     Register("Self-consumption of today", 13029, 1, False, 0.1, "%", "self_consumption",
-             note="Inverter's own calculation - only reliable if it has its own meter"),
+             note="Inverter's own calculation - confirmed unreliable without a meter: reads "
+                  "a flat 100% on real hardware because it's derived from 'Daily direct energy "
+                  "consumption', which itself just mirrors PV generation with no meter attached. "
+                  "Use your independent meter reader for real self-consumption figures instead."),
 
     # --- whole-system status ---
     Register("Running state", 13000, 1, False, 1, "", "status",
-             note="Bitmask, see RUNNING_STATE below"),
+             note="Bitmask, see RUNNING_STATE below", verified=True),
     Register("Power Flow Status", 13001, 1, False, 1, "", "status",
-             note="Bitmask, see POWER_FLOW_BITS below"),
+             note="Bitmask, see POWER_FLOW_BITS below", verified=True),
 
     # --- grid import/export (only valid if the inverter has its own meter) ---
-    Register("Phase A current", 13031, 1, True, 0.1, "A", "grid"),
-    Register("Phase B current", 13032, 1, True, 0.1, "A", "grid"),
-    Register("Phase C current", 13033, 1, True, 0.1, "A", "grid"),
-    Register("Total active power", 13034, 2, True, 1, "W", "grid"),
+    Register("Phase A current", 13031, 1, True, 0.1, "A", "grid", verified=True),
+    Register("Phase B current", 13032, 1, True, 0.1, "A", "grid", verified=True),
+    Register("Phase C current", 13033, 1, True, 0.1, "A", "grid", verified=True),
+    Register("Total active power", 13034, 2, True, 1, "W", "grid", verified=True),
     Register("Daily import energy", 13036, 1, False, 0.1, "kWh", "grid",
-             note="Requires inverter's own meter"),
+             note="Requires inverter's own meter", verified=True),
     Register("Total import energy (lifetime)", 13037, 2, False, 0.1, "kWh", "grid",
-             note="Requires inverter's own meter"),
+             note="Requires inverter's own meter", verified=True),
 ]
 
 
 # ---------------------------------------------------------------------------
 # Holding registers (function codes 0x03 / 0x06 / 0x10) - section 3.2
-# WRITABLE. See sungrow_control.py for the guarded write path.
+# WRITABLE. See control_sh5_0rs.py for the guarded write path.
 # ---------------------------------------------------------------------------
 
 HOLDING_REGISTERS = [

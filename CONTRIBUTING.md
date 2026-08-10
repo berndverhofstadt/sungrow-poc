@@ -12,7 +12,11 @@ correct register behaviour.
   `Register` in `registers.py` is `None` (meaning "assumed to apply to
   all SH-RS/RT models") unless the source doc restricted it. If you
   find a register behaves differently (or not at all) on your model,
-  please open an issue or PR with the correction.
+  please open an issue or PR with the correction. The `verified` flag
+  on each `Register` should stay `False` until someone has actually
+  confirmed it against real hardware (not just checked it matches the
+  doc) - flip it to `True` in your PR and mention which model/gateway
+  you tested on.
 - **Add missing registers.** The official protocol doc covers more
   than what's included here (fault/alarm bitmasks, timing-mode load
   control, additional holding registers for advanced charging
@@ -30,7 +34,7 @@ correct register behaviour.
   Address"). If you find one that's blocked (or one that we've marked
   as blocked but isn't on your firmware), let us know.
 
-## Ground rules for PRs touching `sungrow_control.py` or any write path
+## Ground rules for PRs touching `control_sh5_0rs.py` or any write path
 
 Because this touches real inverter hardware and battery behaviour:
 
